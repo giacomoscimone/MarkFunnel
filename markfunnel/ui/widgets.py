@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import deque
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QDragEnterEvent,
@@ -16,6 +16,8 @@ from PySide6.QtGui import (
     QKeyEvent,
     QMouseEvent,
     QPainter,
+    QPainterPath,
+    QRadialGradient,
     QTextCharFormat,
     QTextCursor,
 )
@@ -80,12 +82,16 @@ class ElidedLabel(QLabel):
         metrics = QFontMetrics(self.font())
         elided = metrics.elidedText(self._full_text, self._elide_mode, max(0, self.width()))
         painter.setPen(self.palette().color(self.foregroundRole()))
-        painter.drawText(self.rect(), int(self.alignment() | Qt.AlignmentFlag.AlignVCenter), elided)
+        painter.drawText(
+            self.rect(),
+            int(self.alignment() | Qt.AlignmentFlag.AlignVCenter),
+            elided,
+        )
         painter.end()
 
 
 class DropZoneWidget(QFrame):
-    """Large drag-and-drop area (clickable to browse) that can shrink to a compact strip."""
+    """Large drag-and-drop area with cobalt/violet radial glow that shrinks when queued."""
 
     files_dropped = Signal(list)  # list[str]
     clicked = Signal()
@@ -99,11 +105,13 @@ class DropZoneWidget(QFrame):
         self._palette = palette
         self._compact = False
         self._enabled = True
+        self._hovered = False
         self._pressed_inside = False
 
         self.setObjectName("dropZone")
         self.setProperty("dragActive", False)
         self.setProperty("compact", False)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -115,6 +123,7 @@ class DropZoneWidget(QFrame):
 
         # Hero (empty-state) layout
         hero_page = QWidget(self)
+        hero_page.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         hero_layout = QVBoxLayout(hero_page)
         hero_layout.setContentsMargins(36, 40, 36, 40)
         hero_layout.setSpacing(10)
@@ -204,20 +213,107 @@ class DropZoneWidget(QFrame):
             Qt.CursorShape.PointingHandCursor if enabled else Qt.CursorShape.ArrowCursor
         )
         if not enabled:
+            self._hovered = False
             self._set_drag_active(False)
+
+    def _refresh_icons(self) -> None:
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        drag_active = bool(self.property("dragActive"))
+        icon_color = self._palette.accent_secondary if drag_active else self._palette.accent
+        self._hero_icon.setPixmap(
+            render_svg_pixmap("upload", icon_color, size=48, device_pixel_ratio=dpr)
+        )
+        self._compact_icon.setPixmap(
+            render_svg_pixmap("upload", icon_color, size=24, device_pixel_ratio=dpr)
+        )
 
     def apply_palette(self, palette: ThemePalette) -> None:
         self._palette = palette
-        dpr = max(1.0, float(self.devicePixelRatioF()))
-        self._hero_icon.setPixmap(render_svg_pixmap("upload", palette.accent, size=48, device_pixel_ratio=dpr))
-        self._compact_icon.setPixmap(render_svg_pixmap("upload", palette.accent, size=24, device_pixel_ratio=dpr))
+        self._refresh_icons()
         _repolish(self)
 
     def _set_drag_active(self, active: bool) -> None:
         if bool(self.property("dragActive")) == active:
             return
         self.setProperty("dragActive", active)
+        self._refresh_icons()
         _repolish(self)
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().paintEvent(event)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        radius = 12.0 if self._compact else 16.0
+        clip_rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(clip_rect, radius, radius)
+        painter.setClipPath(clip_path)
+
+        drag_active = bool(self.property("dragActive"))
+        boost = 1.65 if drag_active else (1.28 if self._hovered and self._enabled else 1.0)
+        is_dark = self._palette.mode == "dark"
+
+        if self._compact:
+            c1 = QPointF(clip_rect.left() + 44.0, clip_rect.center().y())
+            c2 = QPointF(clip_rect.right() - 80.0, clip_rect.center().y())
+            r1 = 150.0
+            r2 = 220.0
+        else:
+            c1 = QPointF(
+                clip_rect.center().x() - clip_rect.width() * 0.16,
+                clip_rect.center().y() - 32.0,
+            )
+            c2 = QPointF(
+                clip_rect.center().x() + clip_rect.width() * 0.18,
+                clip_rect.center().y() + 26.0,
+            )
+            base = min(clip_rect.width(), clip_rect.height())
+            r1 = max(180.0, base * 0.62)
+            r2 = max(170.0, base * 0.56)
+
+        for center, glow_radius, hex_color, base_alpha in (
+            (c1, r1, self._palette.glow_cobalt, 64 if is_dark else 26),
+            (c2, r2, self._palette.glow_violet, 62 if is_dark else 24),
+        ):
+            core = QColor(hex_color)
+            core.setAlpha(min(255, int(base_alpha * boost)))
+            edge = QColor(hex_color)
+            edge.setAlpha(0)
+            grad = QRadialGradient(center, glow_radius)
+            grad.setColorAt(0.0, core)
+            grad.setColorAt(1.0, edge)
+            painter.fillRect(clip_rect, grad)
+
+        if not self._compact and self._hero_icon.isVisible():
+            icon_center = QPointF(
+                self._hero_icon.mapTo(self, self._hero_icon.rect().center())
+            )
+            halo_core = QColor(self._palette.accent_secondary)
+            halo_core.setAlpha(min(255, int((84 if is_dark else 38) * boost)))
+            halo_mid = QColor(self._palette.glow_cobalt)
+            halo_mid.setAlpha(min(255, int((36 if is_dark else 16) * boost)))
+            halo_edge = QColor(self._palette.glow_cobalt)
+            halo_edge.setAlpha(0)
+
+            halo = QRadialGradient(icon_center, 74.0)
+            halo.setColorAt(0.0, halo_core)
+            halo.setColorAt(0.5, halo_mid)
+            halo.setColorAt(1.0, halo_edge)
+            painter.fillRect(clip_rect, halo)
+
+        painter.end()
+
+    def enterEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
 
     @staticmethod
     def _extract_local_paths(event: QDropEvent | QDragEnterEvent | QDragMoveEvent) -> list[str]:
@@ -430,7 +526,7 @@ class FileRowWidget(QFrame):
                 self._status_label.setObjectName("statusCancelled")
             else:
                 self._icon_label.setPixmap(
-                    render_svg_pixmap("file", p.text_secondary, size=20, device_pixel_ratio=dpr)
+                    render_svg_pixmap("file", p.accent, size=20, device_pixel_ratio=dpr)
                 )
                 self._status_label.setText(f"Ready · {parent_str}")
                 self._status_label.setObjectName("statusPending")
@@ -439,7 +535,7 @@ class FileRowWidget(QFrame):
         elif status == ConversionStatus.CONVERTING:
             target = item.output_path.name if item.output_path else "Markdown"
             self._icon_label.setPixmap(
-                render_svg_pixmap("refresh", p.accent, size=20, device_pixel_ratio=dpr)
+                render_svg_pixmap("refresh", p.accent_secondary, size=20, device_pixel_ratio=dpr)
             )
             self._status_label.setText(f"Converting to {target}...")
             self._status_label.setObjectName("statusConverting")
@@ -494,3 +590,120 @@ class ExpandableLogWidget(QWidget):
     ) -> None:
         super().__init__(parent)
         self._palette = palette
+        self._collapsed_label = collapsed_label
+        self._expanded_label = expanded_label
+        self._expanded = False
+        self._entries: deque[tuple[str, bool]] = deque(maxlen=self._MAX_LINES)
+        self._rendered_count = 0
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(6)
+
+        self._toggle_btn = QPushButton(collapsed_label, self)
+        self._toggle_btn.setObjectName("ghostButton")
+        self._toggle_btn.setIconSize(QSize(14, 14))
+        self._toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._toggle_btn.clicked.connect(lambda: self.set_expanded(not self._expanded))
+        header.addWidget(self._toggle_btn)
+
+        header.addStretch(1)
+
+        self._copy_btn = QPushButton("Copy log", self)
+        self._copy_btn.setObjectName("ghostButton")
+        self._copy_btn.setVisible(False)
+        self._copy_btn.clicked.connect(self._copy_log)
+        header.addWidget(self._copy_btn)
+
+        self._clear_btn = QPushButton("Clear", self)
+        self._clear_btn.setObjectName("ghostButton")
+        self._clear_btn.setVisible(False)
+        self._clear_btn.clicked.connect(self.clear_log)
+        header.addWidget(self._clear_btn)
+
+        layout.addLayout(header)
+
+        self._text_edit = QPlainTextEdit(self)
+        self._text_edit.setObjectName("logView")
+        self._text_edit.setReadOnly(True)
+        self._text_edit.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self._text_edit.setMaximumBlockCount(self._MAX_LINES)
+        self._text_edit.setMinimumHeight(140)
+        self._text_edit.setMaximumHeight(220)
+        self._text_edit.setVisible(False)
+        layout.addWidget(self._text_edit)
+
+        self.apply_palette(palette)
+
+    def is_expanded(self) -> bool:
+        return self._expanded
+
+    def set_expanded(self, expanded: bool) -> None:
+        if self._expanded == expanded:
+            return
+        self._expanded = expanded
+        self._text_edit.setVisible(expanded)
+        self._copy_btn.setVisible(expanded)
+        self._clear_btn.setVisible(expanded)
+        self._update_toggle_button()
+        self.toggled.emit(expanded)
+
+    def append_line(self, text: str, is_error: bool = False) -> None:
+        entry = (text, is_error)
+        self._entries.append(entry)
+        self._insert_entry(text, is_error)
+
+    def clear_log(self) -> None:
+        self._entries.clear()
+        self._rendered_count = 0
+        self._text_edit.clear()
+
+    def get_text(self) -> str:
+        return "\n".join(line for line, _ in self._entries)
+
+    def apply_palette(self, palette: ThemePalette) -> None:
+        self._palette = palette
+        self._update_toggle_button()
+        self._rebuild_document()
+
+    def _update_toggle_button(self) -> None:
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        icon_name = "chevron_down" if self._expanded else "chevron_right"
+        self._toggle_btn.setText(self._expanded_label if self._expanded else self._collapsed_label)
+        self._toggle_btn.setIcon(
+            get_icon(icon_name, self._palette.text_secondary, size=14, device_pixel_ratio=dpr)
+        )
+
+    def _insert_entry(self, text: str, is_error: bool) -> None:
+        cursor = self._text_edit.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if self._rendered_count > 0:
+            cursor.insertBlock()
+        fmt = QTextCharFormat()
+        fmt.setForeground(QColor(self._palette.log_error if is_error else self._palette.log_text))
+        cursor.setCharFormat(fmt)
+        cursor.insertText(text)
+        self._rendered_count += 1
+        self._text_edit.setTextCursor(cursor)
+        scrollbar = self._text_edit.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
+    def _rebuild_document(self) -> None:
+        self._text_edit.clear()
+        self._rendered_count = 0
+        for text, is_error in self._entries:
+            self._insert_entry(text, is_error)
+
+    def _copy_log(self) -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.get_text())
+        self._copy_btn.setText("Copied")
+        QTimer.singleShot(1400, self._restore_copy_label)
+
+    def _restore_copy_label(self) -> None:
+        self._copy_btn.setText("Copy log")

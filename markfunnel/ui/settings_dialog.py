@@ -42,6 +42,8 @@ from markfunnel.runtime_manager import RuntimeManager
 from markfunnel.theme import ThemePalette, get_palette
 from markfunnel.ui.icons import get_icon, render_svg_pixmap
 from markfunnel.ui.widgets import ExpandableLogWidget
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QPainter, QPaintEvent
+from markfunnel.theme import ThemePalette, apply_theme, get_palette, paint_ambient_backdrop
 
 
 def _format_last_updated(iso_text: str) -> str:
@@ -830,6 +832,7 @@ class SettingsDialog(QDialog):
                     device_pixel_ratio=dpr,
                 )
             )
+        self.update()
 
     def done(self, result: int) -> None:
         self._disconnect_runtime_signals()
@@ -850,3 +853,8 @@ class SettingsDialog(QDialog):
             self._runtime_manager.cancel()
         self._disconnect_runtime_signals()
         super().closeEvent(event)
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        paint_ambient_backdrop(painter, self.rect(), self._palette)
+        painter.end()
