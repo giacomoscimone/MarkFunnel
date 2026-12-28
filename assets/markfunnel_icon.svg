@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A5CA8" />
+      <stop offset="55%" stop-color="#1976D2" />
+      <stop offset="100%" stop-color="#3B9AEF" />
+    </linearGradient>
+    <linearGradient id="funnelGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#DCEEFF" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="16" y="16" width="224" height="224" rx="52" ry="52" fill="url(#bgGrad)" />
+  <rect x="17" y="17" width="222" height="222" rx="51" ry="51" fill="none" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="2" />
+
+  
+  <rect x="86" y="36" width="84" height="30" rx="7" fill="#FFFFFF" fill-opacity="0.28" />
+  <rect x="100" y="48" width="56" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.90" />
+
+  
+  <rect x="54" y="74" width="148" height="20" rx="10" fill="#FFFFFF" />
+  <path d="M 68 88 L 188 88 L 143 138 L 143 166 L 113 180 L 113 138 Z" fill="url(#funnelGrad)" />
+
+  
+  <circle cx="88" cy="196" r="5" fill="#FFFFFF" />
+  <rect x="100" y="191" width="72" height="10" rx="5" fill="#FFFFFF" />
+  <rect x="84" y="209" width="88" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.72" />
+</svg>
