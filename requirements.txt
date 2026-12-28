@@ -1,0 +1,8 @@
+# GUI framework (LGPLv3 - dynamically linked in PyInstaller one-folder mode).
+# MarkFunnel imports only LGPLv3 Qt modules (QtCore, QtGui, QtWidgets, QtSvg).
+# Do not import GPLv3-only Qt add-on modules (e.g., QtCharts, QtDataVisualization).
+PySide6>=6.7.0,<7.0.0
+
+# Build tool used only to package the Windows one-folder distribution.
+# Not imported by the application at runtime.
+pyinstaller>=6.10.0,<7.0.0
